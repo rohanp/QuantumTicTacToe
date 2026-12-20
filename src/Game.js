@@ -2,7 +2,9 @@ const Graph = require('./Graph.js');
 
 class Game {
 
-  constructor(controller) {
+  constructor({ timed = true } = {}) {
+    this.timed = timed;
+    this.timerId = null;
     this.g = new Graph();
     this.timer = this.timer.bind(this);
     this.state = {
@@ -46,20 +48,29 @@ class Game {
     return (this.state.subTurnNum < 2) ? 'X' : 'Y';
   }
 
+  stopTimer() {
+    if (this.timerId !== null) clearInterval(this.timerId);
+    this.timerId = null;
+  }
+
   timer() {
     if (this.whoseTurn() === 'X'){
-      if (this.state.xTimeLeft <= 0){
+      if (this.state.xTimeLeft <= 1){
+        this.stopTimer();
         this.setState({
           gameOver: true,
+          xTimeLeft: 0,
           status: "Player X has run out of time. Player Y wins!"
         })
       } else
         this.setState({xTimeLeft: this.state.xTimeLeft - 1})
     }
     else if (this.whoseTurn() === 'Y'){
-      if (this.state.yTimeLeft <= 0){
+      if (this.state.yTimeLeft <= 1){
+        this.stopTimer();
         this.setState({
           gameOver: true,
+          yTimeLeft: 0,
           status: "Player Y has run out of time. Player X wins!"
         })
       } else
@@ -73,9 +84,6 @@ class Game {
 
   // dispatches click to appropriate handler based on state
   handleSquareClick(i){
-
-    if (this.state.turnNum === 1 && this.state.subTurnNum === 0) // initialize timer at game start
-      setInterval(this.timer, 1000);
 
     if (this.state.gameOver)
       return {
@@ -96,8 +104,16 @@ class Game {
                 [this.whoseTurn()]: "Can't move twice in the same square! \n What do you think this is... regular tic tac toe??"
             };
 
-    else
+    else if (!this.isSecondMove() && this.remainingSquares() === 1) {
+      // There is no second square for an entangled pair. Place a classical mark.
+      this.state.cSquares[i] = this.whoseTurn() + this.state.turnNum;
+      this.state.qSquares[i] = null;
+      return this.finishGame(calculateScores(this.state.cSquares));
+    } else {
+      if (this.timed && this.timerId === null)
+        this.timerId = setInterval(this.timer, 1000);
       return this.handleNormalMove(i);
+    }
 
   }
 
@@ -170,43 +186,36 @@ class Game {
 
   // collapes square and propogates changes outward
   handleCollapse(mark){
-    console.log(mark);
-    let i = this.state.collapseSquare;
-    let visited = new Set([mark]);
+    this._handleCollapseHelper(mark, this.state.collapseSquare, new Set([mark]));
 
-    this._handleCollapseHelper(mark, i, visited)
+    const scores = calculateScores(this.state.cSquares);
+    if (scores || this.remainingSquares() === 0)
+      return this.finishGame(scores);
 
-    let scores = calculateScores(this.state.cSquares);
+    this.setState({ cycleSquares: null, cycleMarks: null, collapseSquare: null });
+    let message = this.remainingSquares() === 1
+      ? `Player ${this.whoseTurn()}: place a classical mark in the last square.`
+      : `${this.whoseTurn()} next!`;
+    return { X: message, Y: message };
+  }
 
-    let status;
-    if (scores){ // if someone won
-      status = {
-                'X': getWinnerMsg(scores),
-                'Y': getWinnerMsg(scores)
-              };
+  remainingSquares(){
+    return this.state.cSquares.filter(mark => mark === null).length;
+  }
 
-      this.setState({
-        status,
-        gameOver: true,
-        xScore: this.state.xScore + scores['X'],
-        yScore: this.state.yScore + scores['Y'],
-        cycleSquares: null,
-        cycleMarks: null,
-        collapseSquare: null,
-      })
-    } else {
-      status = {
-                  'X': `${this.whoseTurn()} next!`,
-                  'Y': `${this.whoseTurn()} next!`
-              };
-
-      this.setState({
-        cycleSquares: null,
-        cycleMarks: null,
-        collapseSquare: null,
-      });
-    }
-
+  finishGame(scores){
+    this.stopTimer();
+    const message = scores ? getWinnerMsg(scores) : "Draw! No three in a row.";
+    const status = { X: message, Y: message };
+    this.setState({
+      status,
+      gameOver: true,
+      xScore: this.state.xScore + (scores ? scores.X : 0),
+      yScore: this.state.yScore + (scores ? scores.Y : 0),
+      cycleSquares: null,
+      cycleMarks: null,
+      collapseSquare: null,
+    });
     return status;
   }
 
@@ -279,7 +288,7 @@ function getWinnerMsg(scores){
     msg = `${winner} wins with a double three-in-a-row!!! \n ${winner} gets 1.5 points \n ${loser} gets 0 points`;
 
   else if (scores['X'] + scores['Y'] === 1.5)
-    msg = `Both players got three in a row, but ${winner} got it first! (The mark placed in${winner}'s three-in-a-row has a smaller subscript than ${loser} \n ${winner} gets 1 point \n ${loser} gets 0.5 points`;
+    msg = `Both players got three in a row, but ${winner}'s line was completed first! \n ${winner} gets 1 point \n ${loser} gets 0.5 points`;
 
   return msg;
 }
@@ -304,10 +313,11 @@ function calculateWinners(squares){
         squares[a][0] === squares[b][0] &&
         squares[a][0] === squares[c][0]) {
 
-      let subscripts = [squares[a][1], squares[b][1], squares[c][1]].map(Number);
+      const moveNumbers = [squares[a], squares[b], squares[c]].map(mark =>
+        2 * (Number(mark.slice(1)) - 1) + (mark[0] === 'X' ? 1 : 2));
 
       winners.push( [
-                      Math.max(...subscripts),
+                      Math.max(...moveNumbers),
                       squares[a][0],
                       lines[i],
                     ]
@@ -324,15 +334,14 @@ function calculateScores(squares) {
   if (winners.length === 0)
     return null
 
-  winners.sort();
+  winners.sort((a, b) => a[0] - b[0]);
   let scores = {'X': 0, 'Y': 0}
 
-  if (winners.length >= 1)
-    scores[ winners[0][1] ] += 1;
-  else if (winners.length >= 2)
-    scores[ winners[1][1] ] += 0.5;
-  else if (winners.length === 3)
-    scores[ winners[2][1] ] += 0.5;
+  const first = winners[0][1];
+  scores[first] = 1;
+  const other = winners.find(line => line[1] !== first);
+  if (other) scores[other[1]] = 0.5;
+  else if (winners.length > 1) scores[first] += 0.5;
 
   return scores;
 }

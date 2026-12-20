@@ -8,7 +8,7 @@ import '../style/app.css';
 export default class OfflineApp extends Component {
   constructor(){
     super();
-    this.game = new Game();
+    this.game = new Game({ timed: false });
     this.state = Object.assign({status: "Player X's turn!"}, this.game.state);
   }
 
@@ -26,6 +26,7 @@ export default class OfflineApp extends Component {
 
   // dispatches click to appropriate handler based on state
   handleSquareClick(i){
+    if (this.state.gameOver) return;
     let statuses = this.game.handleSquareClick(i);
     let status = statuses[ this.whoseTurn() ];
 
@@ -49,9 +50,13 @@ export default class OfflineApp extends Component {
     this.setState({status});
   }
 
+  restart() {
+    this.game = new Game({ timed: false });
+    this.setState(Object.assign({ status: "Player X's turn!" }, this.game.state));
+  }
+
   render() {
     let choices;
-    console.log(this.state);
 
     if(this.state.collapseSquare != null)
       choices = this.state.qSquares[ this.state.collapseSquare ]
@@ -81,6 +86,9 @@ export default class OfflineApp extends Component {
               choices={choices}
               onChoiceClick={(choice) => this.handleCollapse(choice)}
              />
+             {this.state.gameOver &&
+               <button type="button" onClick={() => this.restart()}>Play again</button>
+             }
 
         </div>
       </div>
